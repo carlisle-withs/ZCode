@@ -386,6 +386,13 @@ Agent 接线约定：发行包内 Core 不在 monorepo、也没有 Electron runt
 --stdio`），不得由旧 `server-cli.js` 把自动推导结果永久写入全局 `process.env`。显式配置的
 `ZCODE_AGENT_SERVER_COMMAND` 仍永远优先；开发态没有 release runtime 时不注入。
 
+远端覆盖：桌面进程的环境不会经 SSH 传给远端 daemon。桌面侧可用
+`ZCODE_REMOTE_AGENT_SERVER_COMMAND` / `ZCODE_REMOTE_AGENT_SERVER_ARGS_JSON` /
+`ZCODE_REMOTE_AGENT_SERVER_STORAGE_ENTRY` 指定远端自管 Agent；Source Server transport
+在启动 SSH daemon 时转成 `ZCODE_AGENT_SERVER_*` 前缀并强制 detached fallback
+（`ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1`），因为 OS 服务拿不到本次 SSH 的环境。
+已运行的 daemon 需要先 `stop` 才会用新接线重启。
+
 Agent 版本身份：Core 启动时把自身编译期版本 `ZCODE_VERSION` 写入 `ZCODE_APP_VERSION`，覆盖继承值；
 Core 拉起的 Agent 继承该 env，模型请求的 `User-Agent` / `X-ZCode-App-Version` 和遥测
 productVersion 报告 App 版本，而不是 CLI 包版本。注入点只能在 Core：升级时旧 Supervisor 会拉起

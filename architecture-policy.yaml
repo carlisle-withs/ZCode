@@ -14,6 +14,16 @@ modules:
     layers:
       adapters: .
     owner: runtime
+  # pi-agent-server：pi runtime adapter（apps/pi-agent-server/src）
+  - id: pi-agent-server
+    roots: [apps/pi-agent-server/src]
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - apps/pi-agent-server/src/index.ts
+      - apps/pi-agent-server/src/contract.ts
+    layers: {adapters: .}
+    owner: agent
   - id: session-control
     roots: [packages/session-control/src, packages/session-control/vitest.config.ts]
     managed: true
@@ -2616,3 +2626,7 @@ exceptions:
     paths:
       - apps/zcode-cli/packages/cli/src/browser-state-option.ts
     reason: --browser-state 与 --no-browser-state 的参数校验与来源解析（docs/browser-use/2026-11-17-cli-browser-state-spec.md §4），只被已有 unmanaged 的 CLI 入口 run.ts 调用。不新增模块边界或状态 owner；接管整个 zcode-cli 不在本次范围内。
+  - id: pi-runtime-model-select
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/v4/composer/RuntimeModelSelect.tsx]
+    reason: pi adapter 自管模型目录（config.runtimeModels）需要一个只读目录、只发 switchModelConfig 的轻量选择器，替代原先按 ZCode Registry 编码的多层模型菜单；复用现有 dropdown/Button 组件，不新增服务、状态 owner 或模块边界，接管整个 ui 未受管模块不在本次范围内。

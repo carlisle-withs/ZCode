@@ -104,7 +104,11 @@ import { logger } from "@/logger.js";
 import { useCodingPlanUpgradeDialog } from "@/settings/CodingPlanUpgradeDialogProvider.js";
 import { useCodingPlanEntitlements } from "@/settings/model-provider-section/useCodingPlanEntitlements.js";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
-import { buildRegistryModelSelectGroups } from "@/lib/modelSelectionGroups.js";
+import {
+  buildRegistryModelSelectGroups,
+  buildRuntimeModelSelectGroups,
+} from "@/lib/modelSelectionGroups.js";
+import { RuntimeModelSelect } from "@/v4/composer/RuntimeModelSelect.js";
 import {
   buildCodingPlanUsageSources,
   type CodingPlanUsageSource,
@@ -405,6 +409,12 @@ export interface V4ComposerToolbarProps {
   draftMode?: boolean;
   /** 当前 scope 的 Composer 选择；新任务与已有会话都只显示这份状态。 */
   draftConfig?: Partial<SessionConfigState>;
+  /** Runtime owns model selection; use workspace-config as the model catalog. */
+  runtimeModelSelection?: boolean;
+  /** Current runtime model as `provider/model$level`, used for the trigger label. */
+  runtimeModelValue?: string;
+  /** Runtime-published model catalog for the picker. */
+  runtimeModelOptions?: readonly import("@zcode/shared/zcode-protocol-v4").RuntimeModelOption[];
   usage: SessionUsageState | null;
   disabled: boolean;
   modelSelectionPending?: boolean;
@@ -461,6 +471,9 @@ function V4ComposerModelControlsImpl({
   isMobileViewport = false,
   draftMode = false,
   draftConfig,
+  runtimeModelSelection,
+  runtimeModelValue,
+  runtimeModelOptions,
   usage,
   disabled,
   modelSelectionPending = false,
@@ -482,7 +495,9 @@ function V4ComposerModelControlsImpl({
   const { intl, locale } = useZCodeIntl();
   const { openCodingPlanUpgrade } = useCodingPlanUpgradeDialog();
   const displayProvider = provider ?? ZCODE_AGENT_PROVIDER;
-  // 配置面读取：workspace 缺省目录（taskId=null），不读旧会话态。
+  const runtimeOwnsModelSelection =
+    runtimeModelSelection === true || draftConfig?.runtimeModelSelection === false;
+  // 官方 runtime 读 workspace 缺省目录（taskId=null），不读旧会话态。
   const { error: configOptionsError } = useToolbarConfigOptions(
     workspacePath,
     null,
@@ -537,16 +552,30 @@ function V4ComposerModelControlsImpl({
     [onConfigPickerOpenChange],
   );
 
-  const modelOption = modelSelectionView?.providers.some((provider) => provider.models.length > 0)
-    ? ({
-        id: "model",
-        name: "Model",
-        category: "model",
-        type: "select",
-        currentValue: "",
-        options: [],
-      } satisfies ZCodeConfigOption)
-    : undefined;
+  // Runtime-owned model selection (e.g. pi adapter): do not show the ZCode
+  // provider picker or its model shortcuts. The runtime still resolves a model
+  // internally and reports it through the conversation config.
+  const modelOption = runtimeOwnsModelSelection
+    ? (runtimeModelOptions?.length ?? 0) > 0
+      ? ({
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: "",
+          options: [],
+        } satisfies ZCodeConfigOption)
+      : undefined
+    : modelSelectionView?.providers.some((provider) => provider.models.length > 0)
+      ? ({
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: "",
+          options: [],
+        } satisfies ZCodeConfigOption)
+      : undefined;
 
   // 空模型/档位曾被 Session 旧值补回，界面显示与实际不可提交状态矛盾。
   // 初始化已经由 Composer owner 完成；显示层只消费它，不能再次补值。
@@ -899,9 +928,18 @@ function V4ComposerModelControlsImpl({
     [intl],
   );
   const modelSelectGroups = useMemo<ModelSelectGroup[]>(() => {
+    if (runtimeOwnsModelSelection) {
+      return buildRuntimeModelSelectGroups(runtimeModelOptions ?? []);
+    }
     if (!modelSelectionView) return [];
     return buildRegistryModelSelectGroups(displayProvider, modelSelectionView, modelGroupLabels);
-  }, [displayProvider, modelGroupLabels, modelSelectionView]);
+  }, [
+    displayProvider,
+    modelGroupLabels,
+    modelSelectionView,
+    runtimeOwnsModelSelection,
+    runtimeModelOptions,
+  ]);
 
   // 修复：恢复「管理模型」入口（老版 onManageModels = 打开设置页并定位模型供应商区）。
   const handleOpenModelProviderSettings = useCallback(() => {
@@ -915,6 +953,10 @@ function V4ComposerModelControlsImpl({
 
   // 当前投影模型的编码值：provider 命中目录则按自定义模型编码，否则回落裸 model id。
   const rawModelValue = useMemo(() => {
+    if (runtimeOwnsModelSelection) {
+      // Runtime projection is the only authority for its own model.
+      return runtimeModelValue ?? "";
+    }
     if (!effectiveConfig || !effectiveConfig.model) return "";
     const providerExists = modelSelectionView?.providers.some(
       (candidate) => candidate.providerId === effectiveConfig.provider,
@@ -923,7 +965,7 @@ function V4ComposerModelControlsImpl({
       return encodeCustomModelValue(effectiveConfig.provider, effectiveConfig.model);
     }
     return effectiveConfig.model;
-  }, [effectiveConfig, modelSelectionView]);
+  }, [effectiveConfig, modelSelectionView, runtimeModelValue, runtimeOwnsModelSelection]);
 
   // 触发器显示兜底——`<synthetic>`（SDK 恢复时合成的占位模型）或当前模型
   // 不在可选组（失效/下线/退登）→ 回落占位/默认「选择模型」，不直显协议内部占位符或失效
@@ -965,6 +1007,7 @@ function V4ComposerModelControlsImpl({
   ]);
   const handleModelValueChange = useCallback(
     (value: string, reasoningLevel?: string) => {
+      if (runtimeOwnsModelSelection && !value) return;
       if (modelLocked) return;
       const decoded = decodeCustomModelValue(value);
       // 草稿的点击时可见模型可能只存在于 catalog，或已经被最新 draft
@@ -983,6 +1026,16 @@ function V4ComposerModelControlsImpl({
         decodedModelName: decoded?.modelName ?? null,
         draftMode,
       });
+      if (runtimeOwnsModelSelection) {
+        // Runtime catalog value: `provider/model$reasoningLevel`.
+        const dollar = value.lastIndexOf("$");
+        const base = dollar > 0 ? value.slice(0, dollar) : value;
+        const level = dollar > 0 ? value.slice(dollar + 1) : reasoningLevel;
+        const slash = base.indexOf("/");
+        if (slash > 0) {
+          return onSelectModel(base.slice(0, slash), base.slice(slash + 1), sourceModel, level);
+        }
+      }
       const selectedRegistryProvider = decoded?.providerId
         ? modelSelectionView?.providers.find(
             (candidate) => candidate.providerId === decoded.providerId,
@@ -1035,6 +1088,7 @@ function V4ComposerModelControlsImpl({
       onSelectModel,
       modelLocked,
       modelSelectionView,
+      runtimeOwnsModelSelection,
       workspaceIdentity,
       workspacePath,
     ],
@@ -1243,7 +1297,9 @@ function V4ComposerModelControlsImpl({
   // 模式循环（Ctrl+Shift+M）由 V4ComposerModeSwitch 单独绑定（modeOption 在彼处）。
   // 模型留空是正常的待选择状态，包括已有会话；不能因为没有已选模型隐藏重选入口。
   // 有可选组时正常显示；无组但有「管理模型」入口时也显示，避免用户零模型入口。
-  const modelMenuVisible = modelSelectGroups.length > 0 || showManageModelsAction;
+  const modelMenuVisible = runtimeOwnsModelSelection
+    ? modelSelectGroups.length > 0
+    : modelSelectGroups.length > 0 || showManageModelsAction;
   // 配置恢复不是用户改选：未知时不显示“选择模型”，首次恢复不播放新旧标签滚动。
   const sessionConfigPending = sessionId !== null && draftConfig?.mode === undefined;
   // Bug 根因：手机端固定宽度的二级菜单没有消费 Radix 测得的当前方向可用宽度，
@@ -1312,8 +1368,15 @@ function V4ComposerModelControlsImpl({
           compressionDisabled={disabled || recoveryPending}
         />
       ) : null}
-      {/* 加速轮的模型由本次卡决定，选型菜单此时不可用，所以指示器优先于选型加载态。 */}
-      {highspeedPresented && highspeedModel ? (
+      {/* Runtime 自管模型：用独立选择器，避开 ZCode Registry 的编码/失效判定。 */}
+      {runtimeOwnsModelSelection ? (
+        <RuntimeModelSelect
+          options={runtimeModelOptions ?? []}
+          value={runtimeModelValue ?? ""}
+          disabled={disabled || modelSelectionPending}
+          onSelect={(provider, model, level) => onSelectModel(provider, model, null, level)}
+        />
+      ) : highspeedPresented && highspeedModel ? (
         <HighspeedModelIndicator
           model={highspeedModel}
           originalModel={modelTriggerDisplay.fullLabel}

@@ -6,6 +6,7 @@ import {
   type ZCodeProvider,
 } from "@zcode/shared";
 import type { ModelSelectionView } from "@zcode/services";
+import type { RuntimeModelOption } from "@zcode/shared/zcode-protocol-v4";
 import type { ModelSelectGroup } from "@/ModelConfigSelect.js";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 import { shouldShowModelVisionBadge } from "@/lib/modelVisionBadge.js";
@@ -91,6 +92,44 @@ function getRegistryAccountProviderGroupPresentation(
     return { label, labelBadge: labels.teamPlanBadgeLabel ?? "Team" };
   }
   return { label, labelBadge: labels.codingPlanBadgeLabel ?? "Individual" };
+}
+
+/**
+ * Runtime-owned model selection (pi adapter): the runtime publishes its catalog
+ * through workspace-config instead of the ZCode Provider registry. Build the
+ * same picker groups so selection still goes through switchModelConfig.
+ */
+export function buildRuntimeModelSelectGroups(
+  models: readonly RuntimeModelOption[],
+): ModelSelectGroup[] {
+  const groups = new Map<string, ModelSelectGroup>();
+  for (const model of models) {
+    const providerId = model.providerId;
+    const groupKey = `runtime-provider:${providerId}`;
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = { key: groupKey, label: providerId, items: [] };
+      groups.set(groupKey, group);
+    }
+    const baseValue = `${providerId}/${model.modelId}`;
+    const levels = model.levels ?? [];
+    if (levels.length === 0) {
+      group.items.push({
+        key: `${groupKey}:${baseValue}`,
+        value: baseValue,
+        name: model.name,
+      });
+      continue;
+    }
+    for (const level of levels) {
+      group.items.push({
+        key: `${groupKey}:${baseValue}$${level}`,
+        value: `${baseValue}$${level}`,
+        name: `${model.name} (${level})`,
+      });
+    }
+  }
+  return [...groups.values()];
 }
 
 export function resolveModelDisplayName(

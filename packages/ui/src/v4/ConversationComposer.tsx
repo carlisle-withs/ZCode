@@ -2653,6 +2653,32 @@ function ConversationComposerImpl({
   // 避免每个 token 批次都重建 Tooltip/Select 子树。
   const composerUsage = snapshot?.usage ?? null;
   const composerPhase = snapshot?.control.phase ?? null;
+  // Runtime 自管模型时，Composer 只读快照里的权威模型；draft 没有 snapshot，
+  // 用 draftConfig 里的模型选择回填，切换后标签才能实时更新。
+  const draftRuntimeOwned = draftConfig?.runtimeModelSelection === false;
+  const runtimeModelSelectionOwned =
+    snapshot?.config.runtimeModelSelection === false || draftRuntimeOwned;
+  const draftRuntimeSelection = draftConfig?.modelSelection;
+  const draftRuntimeProvider = draftRuntimeSelection?.providerId ?? draftConfig?.provider;
+  const draftRuntimeModel = draftRuntimeSelection?.modelId ?? draftConfig?.model;
+  const draftRuntimeLevel = draftRuntimeSelection?.options?.reasoningLevel ?? draftConfig?.thought;
+  const draftRuntimeValue =
+    draftRuntimeProvider && draftRuntimeModel
+      ? `${draftRuntimeProvider}/${draftRuntimeModel}${
+          draftRuntimeLevel && draftRuntimeLevel !== "off" ? `$${draftRuntimeLevel}` : ""
+        }`
+      : undefined;
+  const runtimeModelValue =
+    (draftMode || sessionId === null) && draftRuntimeValue
+      ? draftRuntimeValue
+      : snapshot?.config.runtimeModelSelection === false
+        ? `${snapshot.config.provider}/${snapshot.config.model}${
+            snapshot.config.thought && snapshot.config.thought !== "off"
+              ? `$${snapshot.config.thought}`
+              : ""
+          }`
+        : draftRuntimeValue;
+  const runtimeModelOptions = snapshot?.config.runtimeModels;
   const handleSelectModelTrace = useCallback(
     (
       nextProvider: string,
@@ -2709,6 +2735,9 @@ function ConversationComposerImpl({
               isMobileViewport={isMobileTextInputViewport}
               draftMode={draftMode}
               draftConfig={draftConfig}
+              runtimeModelSelection={runtimeModelSelectionOwned}
+              runtimeModelValue={runtimeModelValue}
+              runtimeModelOptions={runtimeModelOptions}
               usage={composerUsage}
               disabled={disabled || runtimeBlocked}
               modelSelectionPending={modelSelectionPending}
@@ -2822,6 +2851,9 @@ function ConversationComposerImpl({
       resolvedSendTooltipTitle,
       sendTooltipOpen,
       remoteAvailable,
+      runtimeModelOptions,
+      runtimeModelSelectionOwned,
+      runtimeModelValue,
       sendShortcut,
       sendTooltipTitle,
       sessionId,

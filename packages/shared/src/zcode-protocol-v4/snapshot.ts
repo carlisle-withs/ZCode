@@ -20,8 +20,10 @@ import { workspaceHookReviewRequestPayloadSchema } from "./workspace-hook-review
 import { workflowRunsStateSchema } from "./workflow-runs.js";
 import { sessionConfigStateSchema, sessionModelTransitionSchema } from "./session-config.js";
 export {
+  runtimeModelOptionSchema,
   sessionConfigStateSchema,
   sessionModelTransitionSchema,
+  type RuntimeModelOption,
   type SessionConfigState,
   type SessionModelTransition,
 } from "./session-config.js";

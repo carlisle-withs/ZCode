@@ -2047,13 +2047,40 @@ export function SessionPane({
     useZCodeSessionStore.getState().invalidateDraftRuntime(workspacePath, workspaceIdentity);
   }, [draftConfigRef, modelSelectionView?.revision, sessionId, workspaceIdentity, workspacePath]);
   const recommendStartPlan = useStartPlanRecommendation(modelSelectionView);
-  const createSubmissionFromComposer = useMemo(
-    () => createSubmissionConfigReader(draftConfigRef, modelSelectionView),
-    [draftConfigRef, modelSelectionView],
-  );
+  const runtimeOwnsModelSelection =
+    snapshot?.config.runtimeModelSelection === false ||
+    draftConfig?.runtimeModelSelection === false;
+  // pi adapter 等 runtime 自管模型：Composer 仍需要一条 ZCode Registry 可校验的
+  // Submission 才能过发送门禁，但该选择不会被执行端使用。取目录里第一个模型作为
+  // 传输占位；有 reasoning 档位时带上，没有也不影响发送。
+  const runtimeFallbackSubmission = useMemo<ComposerSubmissionConfig | null>(() => {
+    if (!runtimeOwnsModelSelection || !modelSelectionView) return null;
+    for (const provider of modelSelectionView.providers) {
+      for (const model of provider.models) {
+        const levels = model.config.optionSpecs?.reasoningLevel?.values ?? [];
+        const reasoningLevel = levels[levels.length - 1];
+        return {
+          mode: "build",
+          planEnabled: false,
+          modelSelection: {
+            providerId: provider.providerId,
+            modelId: model.modelId,
+            ...(reasoningLevel ? { options: { reasoningLevel } } : {}),
+          },
+        };
+      }
+    }
+    return null;
+  }, [modelSelectionView, runtimeOwnsModelSelection]);
+  const createSubmissionFromComposer = useMemo(() => {
+    const read = createSubmissionConfigReader(draftConfigRef, modelSelectionView);
+    return () => read() ?? (runtimeOwnsModelSelection ? runtimeFallbackSubmission : null);
+  }, [draftConfigRef, modelSelectionView, runtimeOwnsModelSelection, runtimeFallbackSubmission]);
   const composerSubmissionReady = useMemo(
-    () => createComposerSubmissionConfig(draftConfig, modelSelectionView) !== null,
-    [draftConfig, modelSelectionView],
+    () =>
+      (runtimeOwnsModelSelection && runtimeFallbackSubmission !== null) ||
+      createComposerSubmissionConfig(draftConfig, modelSelectionView) !== null,
+    [draftConfig, modelSelectionView, runtimeFallbackSubmission, runtimeOwnsModelSelection],
   );
   // 会话常驻模型已不在 Registry（套餐到期 / 切账号）时，View 只给出 selectionIssue、draftConfig 没有模型，
   // 提交门禁会静默禁用发送；这里把同一个 selectionIssue 派生成一条可关闭的横幅，告诉用户去重选模型。
@@ -2062,14 +2089,23 @@ export function SessionPane({
   );
   const sessionModelUnavailable = useMemo(
     () =>
-      resolveSessionModelUnavailable({
-        sessionId,
-        // composerDraft.modelSelection 是会话原选择，也是 modelSelectionRead 的解析输入；
-        // draftConfig.modelSelection 是解析结果，失效时已经为空，不能用来标识是哪一个选择失效。
-        modelSelection: composerDraft.modelSelection,
-        modelSelectionState: modelSelectionRead.state,
-      }),
-    [composerDraft.modelSelection, modelSelectionRead.state, sessionId],
+      // Runtime-owned model selection (pi adapter) is intentionally outside the
+      // ZCode Registry; do not report its choice as an unavailable session model.
+      snapshot?.config.runtimeModelSelection === false
+        ? null
+        : resolveSessionModelUnavailable({
+            sessionId,
+            // composerDraft.modelSelection 是会话原选择，也是 modelSelectionRead 的解析输入；
+            // draftConfig.modelSelection 是解析结果，失效时已经为空，不能用来标识是哪一个选择失效。
+            modelSelection: composerDraft.modelSelection,
+            modelSelectionState: modelSelectionRead.state,
+          }),
+    [
+      composerDraft.modelSelection,
+      modelSelectionRead.state,
+      sessionId,
+      snapshot?.config.runtimeModelSelection,
+    ],
   );
   const codingPlanUpgradeDialog = useOptionalCodingPlanUpgradeDialog();
   const openSettingsTab = useOptionalTabStore((state) => state.openSettingsTab);
@@ -5103,6 +5139,26 @@ export function SessionPane({
       }
       if (!sessionId) {
         handleDraftSelectModel(resolvedProvider, model, reasoningLevel);
+        // 草稿的 prewarm 会话已经存在时，模型选择也要落到该会话；否则首发仍用
+        // pi 的旧模型。发送门禁与草稿提交共用同一个目标会话。
+        const prewarmSessionId = prewarmBindingRef.current?.sessionId ?? null;
+        if (prewarmSessionId && resolvedProvider && model) {
+          void configCommandBarrier
+            .enqueue(() =>
+              dispatchConfigCas(
+                "switchModelConfig",
+                {
+                  provider: resolvedProvider,
+                  model,
+                  ...(reasoningLevel ? { thought: reasoningLevel } : {}),
+                },
+                { targetSessionId: prewarmSessionId },
+              ),
+            )
+            .catch((error: unknown) => {
+              logger.warn("[v4-pane] 草稿模型预切换失败", { error: String(error) });
+            });
+        }
         return;
       }
       if (modelSelectionFlightsRef.current.has(modelSelectionOwnerKey)) return;

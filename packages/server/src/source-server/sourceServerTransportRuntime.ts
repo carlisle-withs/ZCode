@@ -90,7 +90,10 @@ function waitForClose(stream: StdioStream): Promise<number> {
   });
 }
 
-async function readText(stream: NodeJS.ReadableStream, onLine?: (line: string) => void): Promise<string> {
+async function readText(
+  stream: NodeJS.ReadableStream,
+  onLine?: (line: string) => void,
+): Promise<string> {
   const chunks: Buffer[] = [];
   const decoder = new StringDecoder("utf8");
   let pending = "";
@@ -110,7 +113,10 @@ async function readText(stream: NodeJS.ReadableStream, onLine?: (line: string) =
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export async function collectCommand(stream: StdioStream, onStdoutLine?: (line: string) => void): Promise<RemoteExecResult> {
+export async function collectCommand(
+  stream: StdioStream,
+  onStdoutLine?: (line: string) => void,
+): Promise<RemoteExecResult> {
   const [stdout, stderr, exitCode] = await Promise.all([
     readText(stream.stdout, onStdoutLine),
     readText(stream.stderr),
@@ -157,4 +163,49 @@ export function duplexFromStdio(stream: StdioStream): Duplex {
     else duplex.push(null);
   });
   return duplex;
+}
+
+export interface RemoteAgentDaemonEnvConfig {
+  command: string;
+  argsJson?: string;
+  storageEntry?: string;
+}
+
+/**
+ * 桌面侧为远端 daemon 注入自管 Agent 启动命令（pi adapter 等）。
+ * 远端 daemon 由 SSH 一次性命令启动，不会继承桌面进程的环境，因此必须用
+ * 独立的 ZCODE_REMOTE_* 变量，再由 transport 转成远端命令的环境前缀。
+ */
+export function readRemoteAgentDaemonEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): RemoteAgentDaemonEnvConfig | null {
+  const command = env.ZCODE_REMOTE_AGENT_SERVER_COMMAND?.trim();
+  if (!command) return null;
+  const argsJson = env.ZCODE_REMOTE_AGENT_SERVER_ARGS_JSON?.trim();
+  const storageEntry = env.ZCODE_REMOTE_AGENT_SERVER_STORAGE_ENTRY?.trim();
+  return {
+    command,
+    ...(argsJson ? { argsJson } : {}),
+    ...(storageEntry ? { storageEntry } : {}),
+  };
+}
+
+/**
+ * 生成远端 `serve --daemon` 的环境前缀。
+ * - systemd/launchd 服务由服务管理器拉起，拿不到本次 SSH 的环境，因此强制 fallback；
+ * - fallback Supervisor 以 `{...process.env}` fork，环境会继续传给 Core / Host / Agent。
+ * 值统一 shell quote，路径按远端的绝对路径书写（不做 $HOME 展开）。
+ */
+export function buildRemoteAgentDaemonEnvPrefix(env: NodeJS.ProcessEnv = process.env): string {
+  const config = readRemoteAgentDaemonEnv(env);
+  if (!config) return "";
+  const assignments = [
+    "ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1",
+    `ZCODE_AGENT_SERVER_COMMAND=${quoteShellArg(config.command)}`,
+    ...(config.argsJson ? [`ZCODE_AGENT_SERVER_ARGS_JSON=${quoteShellArg(config.argsJson)}`] : []),
+    ...(config.storageEntry
+      ? [`ZCODE_AGENT_SERVER_STORAGE_ENTRY=${quoteShellArg(config.storageEntry)}`]
+      : []),
+  ];
+  return `${assignments.join(" ")} `;
 }

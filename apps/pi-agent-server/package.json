@@ -1,0 +1,31 @@
+{
+  "name": "@zcode/pi-agent-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "pi runtime adapter: speaks the ZCode stdio agent protocol over an embedded pi coding-agent runtime",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.mjs --external:@earendil-works/* --external:@napi-rs/* --external:zod --external:ws --external:undici --external:node-pty --external:ssh2",
+    "dev": "node --import tsx src/index.ts",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:client": "tsx scripts/clientSmoke.ts",
+    "smoke:resume": "tsx scripts/resumeSmoke.ts",
+    "pack:remote": "node scripts/packRemote.mjs",
+    "start": "node --import tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@zcode/shared": "workspace:*",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.4",
+    "typescript": "^6.0.2"
+  }
+}

@@ -111,3 +111,4 @@ desktop 和 mobile 共享这条事实链。差别只在 delivery profile：桌�
 - [Web Remote Control Architecture](../web-remote-control/web-remote-control-architecture.md)
 - [Task Realtime Sync](../web-remote-control/task-realtime-sync.md)
 - [Chat Message Queue](../ui/chat-message-queue.md)
+- [pi Agent Runtime Adapter](./pi-agent-runtime-adapter.md)（复用 UI、替换 Agent runtime 的适配器）

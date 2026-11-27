@@ -18,10 +18,12 @@ import {
 } from "@zcode/server/source-server/sourceServerProbe.js";
 import { buildSourceServerReleaseDownloadCommand } from "@zcode/server/source-server/sourceServerReleaseDownload.js";
 import {
+  buildRemoteAgentDaemonEnvPrefix,
   collectCommand,
   duplexFromStdio,
   quoteShellArg,
   readLastJsonLine,
+  readRemoteAgentDaemonEnv,
   readStructuredCommandCode,
   readStructuredCommandError,
   throwIfAborted,
@@ -403,6 +405,13 @@ class BackendSourceServerTransportAdapter implements SourceServerTransportAdapte
       status?.state === "ready" && Number.isInteger(status.port) && (status.port as number) > 0;
     if (!observedReady) {
       context.onLog?.({ phase: "daemon", message: "Starting Source Server" });
+      if (this.kind === "ssh" && readRemoteAgentDaemonEnv()) {
+        context.onLog?.({
+          phase: "daemon",
+          message:
+            "Starting Source Server with the remote agent override from ZCODE_REMOTE_AGENT_SERVER_*",
+        });
+      }
       const result = await this.exec(
         target,
         ["serve", "--daemon", "--json", "--prepare-credentials"],
@@ -432,6 +441,13 @@ class BackendSourceServerTransportAdapter implements SourceServerTransportAdapte
     // 启动方式只在本次实际执行 serve --daemon 时报告。
     if (observedReady) {
       context.onLog?.({ phase: "daemon", message: "Reusing running Source Server" });
+      if (this.kind === "ssh" && readRemoteAgentDaemonEnv()) {
+        context.onLog?.({
+          phase: "daemon",
+          message:
+            "Remote agent override is active; stop the running Source Server once so the new agent command takes effect",
+        });
+      }
     } else if (status.serviceRegistered === false) {
       // Bug 原因：systemd 装载失败后 CLI 改用 fallback，原因只在本次输出的 serviceFallbackReason 里；
       // 不写进连接日志，用户和排障都看不出这次为什么没有用 OS 用户服务。脱敏由连接日志统一处理。
@@ -496,10 +512,14 @@ class BackendSourceServerTransportAdapter implements SourceServerTransportAdapte
       (argv[0] === "serve" && argv.includes("--daemon")) || argv[0] === "restart";
     const daemonEnvironment =
       this.kind !== "ssh" && startsDaemon ? "ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1 " : "";
+    // 自管 Agent（pi adapter）的远端接线：只有 SSH daemon 启动命令能携带环境；
+    // 同时强制 fallback，避免 systemd/launchd 服务绕过前缀。
+    const remoteAgentEnvironment =
+      this.kind === "ssh" && startsDaemon ? buildRemoteAgentDaemonEnvPrefix() : "";
     const command = [
       // Bug 原因：WSL/Docker 没有稳定的用户级服务管理器；若沿用 SSH 命令会尝试
       // 注册 systemd user service 并在常见环境中失败。两者必须显式进入 detached fallback。
-      `${daemonEnvironment}${SERVER_BIN_SHELL}`,
+      `${remoteAgentEnvironment}${daemonEnvironment}${SERVER_BIN_SHELL}`,
       ...argv.map(quoteShellArg),
       ...(hasServerRoot ? [] : ["--server-root", SERVER_ROOT_SHELL]),
     ].join(" ");

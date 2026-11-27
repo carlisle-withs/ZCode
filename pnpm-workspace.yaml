@@ -1,5 +1,6 @@
 packages:
   - apps/dev-docs
+  - apps/pi-agent-server
   - packages/*
   - apps/zcode-cli
   - apps/zcode-cli/packages/*

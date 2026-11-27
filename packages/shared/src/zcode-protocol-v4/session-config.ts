@@ -2,6 +2,18 @@ import { z } from "zod";
 import { modelSelectionSchema } from "../model-selection.js";
 
 // ── config──
+export const runtimeModelOptionSchema = z
+  .object({
+    providerId: z.string().min(1),
+    modelId: z.string().min(1),
+    name: z.string().min(1),
+    /** Runtime reasoning levels; the picker encodes them as `provider/model$level`. */
+    levels: z.array(z.string().min(1)).optional(),
+    defaultLevel: z.string().min(1).optional(),
+  })
+  .strict();
+export type RuntimeModelOption = z.infer<typeof runtimeModelOptionSchema>;
+
 export const sessionConfigStateSchema = z.object({
   /** Session 接受并持久化的稀疏选择意图；provider/model/thought 仅为 UI effective 投影。 */
   modelSelection: modelSelectionSchema.optional(),
@@ -25,6 +37,14 @@ export const sessionConfigStateSchema = z.object({
       planEnabled: z.boolean(),
     })
     .optional(),
+  /**
+   * additive：运行时自行管理模型选择（例如 pi adapter），客户端不展示
+   * ZCode Provider 模型选择器，也不按 ZCode Registry 判定会话模型失效。
+   * 缺省 = true，保持旧客户端与官方 CLI 行为。
+   */
+  runtimeModelSelection: z.boolean().optional(),
+  /** additive：runtime 提供的模型目录；客户端据此构建模型选择器。 */
+  runtimeModels: z.array(runtimeModelOptionSchema).optional(),
 });
 export type SessionConfigState = z.infer<typeof sessionConfigStateSchema>;
 

@@ -444,11 +444,18 @@ export function resolveDefaultZCodeAgentCommand(
 ): ZCodeAgentCommand | null {
   const command = process.env.ZCODE_AGENT_SERVER_COMMAND?.trim();
   if (command) {
+    // 替代运行时（例如 apps/pi-agent-server）没有内置 zcode.cjs，但 Host 的
+    // 本地数据库启动门禁仍要求一个可执行 --prepare-storage 的 Worker 入口。
+    // 只有显式提供 storage 入口时才声明支持，避免把缺入口的命令放进门禁。
+    const storagePreparationEntry = process.env.ZCODE_AGENT_SERVER_STORAGE_ENTRY?.trim();
     return applyPresentationSurfaceToCommand(
       {
         command,
         args: parseArgsJson(process.env.ZCODE_AGENT_SERVER_ARGS_JSON) ?? ["app-server", "--stdio"],
         cwd: process.env.ZCODE_AGENT_SERVER_CWD?.trim() || context.workspacePath,
+        ...(storagePreparationEntry
+          ? { storagePreparationEntry, supportsStorageStartup: true }
+          : {}),
       },
       context.presentationSurface,
     );
@@ -1247,8 +1254,14 @@ export class ZCodeAgentProcessManager {
       ...buildAgentWorkspaceIdentityEnv(params.workspaceIdentity),
       ...buildE2EAgentCoverageEnv(),
     };
+    // 替代运行时的开发联调逃生口：Windows runtime host 是打包资源，未构建时
+    // （例如只验证 pi-agent-server 协议）允许显式关闭 Job 封装。生产仍应使用
+    // helper；该开关只对显式 ZCODE_AGENT_SERVER_COMMAND 生效，不影响官方 CLI。
+    const disableWindowsRuntimeHost =
+      Boolean(process.env.ZCODE_AGENT_SERVER_COMMAND?.trim()) &&
+      process.env.ZCODE_AGENT_SERVER_DISABLE_WINDOWS_RUNTIME_HOST === "1";
     const windowsRuntime =
-      process.platform === "win32"
+      process.platform === "win32" && !disableWindowsRuntimeHost
         ? await spawnWindowsRuntimeHost({
             command: effectiveCommand.command,
             args: spawnPreflight.args,

@@ -103,31 +103,37 @@ async function ensureNodeBinary(repoRoot: string, target: ServerTarget): Promise
     const archivePath = join(tempDir, archiveName);
     await downloadFile(url, archivePath);
     await mkdir(cacheDir, { recursive: true });
+    // Bug 原因：Windows 上 GNU tar 会把 `-xJf C:\...\node.tar.xz` 的盘符当成 rsh 主机名
+    // （Cannot connect to C:），且直接把 `D:\...` 传给 MSYS tar 时会被二次转义成 `D\:\\...`。
+    // 以临时目录为 cwd 传相对归档名，并给 -C 使用正斜杠路径，规避 host:path 解析与转义。
+    const archiveArg = process.platform === "win32" ? archiveName : archivePath;
+    const tarCwd = process.platform === "win32" ? tempDir : repoRoot;
+    const tarDir = process.platform === "win32" ? cacheDir.replaceAll("\\", "/") : cacheDir;
     if (isWindows) {
       await runCommand(
         "tar",
         [
           "-xf",
-          archivePath,
+          archiveArg,
           "--strip-components=1",
           "-C",
-          cacheDir,
+          tarDir,
           `node-${nodeVersion}-${nodeTarget}/node.exe`,
         ],
-        repoRoot,
+        tarCwd,
       );
     } else {
       await runCommand(
         "tar",
         [
           "-xJf",
-          archivePath,
+          archiveArg,
           "--strip-components=2",
           "-C",
-          cacheDir,
+          tarDir,
           `node-${nodeVersion}-${nodeTarget}/bin/node`,
         ],
-        repoRoot,
+        tarCwd,
       );
     }
     await chmod(cachedBinaryPath, 0o755);
